@@ -26,10 +26,10 @@ http = "1.0"
 http-body = "1.0.0"
 hyper = "1.8.0"
 ipnet = { version = "2.9", optional = true }
-libc = { version = "0.2", optional = true }
+# switch-patch: libc dep moved to target-cfg block (see below)
 percent-encoding = { version = "2.3", optional = true }
 pin-project-lite = "0.2.4"
-socket2 = { version = ">=0.5.9, <0.7", optional = true, features = ["all"] }
+# switch-patch: socket2 dep moved to target-cfg block (see below)
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 tokio = { version = "1", optional = true, default-features = false  }
 tower-layer = { version = "0.3", optional = true }
@@ -55,6 +55,11 @@ system-configuration = { version = "0.7", optional = true }
 windows-registry = { version = ">=0.3, <0.7", optional = true }
 
 [features]
+# switch-patch: feature aliases for socket2/libc — allow scoping the
+# underlying deps to cfg(not(target_os = "switch")) below without breaking
+# the `client-legacy` feature definition.
+socket2 = ["dep:socket2"]
+libc = ["dep:libc"]
 default = []
 
 # Shorthand to enable everything
@@ -75,7 +80,7 @@ full = [
 ]
 
 client = ["hyper/client", "tokio/net", "dep:tracing", "dep:futures-channel", "dep:tower-service"]
-client-legacy = ["client", "dep:socket2", "tokio/sync", "dep:libc", "dep:futures-util"]
+client-legacy = ["client", "socket2", "tokio/sync", "libc", "dep:futures-util"]
 client-pool = ["client", "dep:futures-util", "dep:tower-layer"]
 client-proxy = ["client", "dep:base64", "dep:ipnet", "dep:percent-encoding"]
 client-proxy-system = ["dep:system-configuration", "dep:windows-registry"]
@@ -107,3 +112,9 @@ required-features = ["server", "http1", "tokio"]
 [[example]]
 name = "server_graceful"
 required-features = ["tokio", "server-graceful", "server-auto"]
+
+# switch-patch: socket2+libc target-cfg block — scope to non-switch
+# targets so cargo doesn't try to compile socket2/libc on switch.
+[target.'cfg(not(target_os = "switch"))'.dependencies]
+socket2 = { version = ">=0.5.9, <0.7", optional = true, features = ["all"] }
+libc = { version = "0.2", optional = true }

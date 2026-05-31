@@ -12,8 +12,29 @@ use std::time::Duration;
 use futures_util::future::Either;
 use http::uri::{Scheme, Uri};
 use pin_project_lite::pin_project;
+#[cfg(not(target_os = "switch"))]
 use socket2::TcpKeepalive;
+// switch-patch: TcpKeepalive stub — no real socket2 on switch.
+#[cfg(target_os = "switch")]
+use self::switch_socket2_stub::TcpKeepalive;
+#[cfg(target_os = "switch")]
+mod switch_socket2_stub {
+    use std::time::Duration;
+    #[derive(Default, Debug, Clone)]
+    pub struct TcpKeepalive;
+    impl TcpKeepalive {
+        pub fn new() -> Self { Self }
+        pub fn with_time(self, _t: Duration) -> Self { self }
+        pub fn with_interval(self, _i: Duration) -> Self { self }
+        pub fn with_retries(self, _r: u32) -> Self { self }
+    }
+}
+// switch-patch: tokio net imports — TcpSocket is gated out on switch by
+// our apply-tokio.sh patches; only TcpStream is available there.
+#[cfg(not(target_os = "switch"))]
 use tokio::net::{TcpSocket, TcpStream};
+#[cfg(target_os = "switch")]
+use tokio::net::TcpStream;
 use tokio::time::Sleep;
 use tracing::{debug, trace, warn};
 
@@ -791,6 +812,8 @@ impl ConnectingTcpRemote {
     }
 }
 
+// switch-patch: bind_local_address gated out on switch
+#[cfg(not(target_os = "switch"))]
 fn bind_local_address(
     socket: &socket2::Socket,
     dst_addr: &SocketAddr,
@@ -819,6 +842,31 @@ fn bind_local_address(
     Ok(())
 }
 
+// switch-patch: connect via tokio::net::TcpStream — bare-bones path that
+// skips socket-options (keepalive / buffers / reuseaddr / interface)
+// since bsd:u doesn't expose them through nx::socket.
+#[cfg(target_os = "switch")]
+fn connect(
+    addr: &SocketAddr,
+    _config: &Config,
+    connect_timeout: Option<Duration>,
+) -> Result<impl Future<Output = Result<TcpStream, ConnectError>>, ConnectError> {
+    let addr = *addr;
+    Ok(async move {
+        let connect = tokio::net::TcpStream::connect(addr);
+        match connect_timeout {
+            Some(dur) => match tokio::time::timeout(dur, connect).await {
+                Ok(Ok(s)) => Ok(s),
+                Ok(Err(e)) => Err(e),
+                Err(e) => Err(io::Error::new(io::ErrorKind::TimedOut, e)),
+            },
+            None => connect.await,
+        }
+        .map_err(ConnectError::m("tcp connect error"))
+    })
+}
+
+#[cfg(not(target_os = "switch"))]
 fn connect(
     addr: &SocketAddr,
     config: &Config,
